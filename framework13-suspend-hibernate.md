@@ -1695,6 +1695,16 @@ it now says not to reboot, **Keep testing** is the default button, and only **Re
 reboots. The rule from "The decision" above is suspended on 7.0.0-41 and later. It still
 applies on -28 through -38.
 
+**Closed 2026-12-05.** By then -42, -43 and -44 had been through 18 hibernate resumes and
+about 58 suspends across 17 boots. Several resumes were followed by 1.5 to 4+ hours of use, and one
+boot ran 5 days past its first hibernation, with no list corruption, no
+`ttm_lru_bulk_move_tail` fault, no panic and no crash dump. So the dialog no longer appears on
+a fixed kernel. `ttm-fix-check` now writes its verdict for the running kernel to
+`~/.local/state/ttm-fix-check/running`, and the sleep hook shows the dialog, back to
+**Reboot now / Later**, only when that verdict is `buggy` or `misapplied`. That covers a
+regression in a future kernel, or booting an old one from GRUB. Otherwise it logs the verdict
+and stays quiet.
+
 One unexplained event since, which isn't this bug: on Nov 6 at 17:04 the laptop entered s2idle
 on battery and never logged a resume or the 2-hour hibernate step. It was next booted on
 Nov 11, with an unclean filesystem journal. Either the RTC wake didn't happen and the battery
@@ -1874,9 +1884,9 @@ capture-kernel boot after a hibernation as a lost session.
 | `/etc/default/kdump-tools` | `KDUMP_CMDLINE_APPEND=… noresume module_blacklist=…` — keeps the capture kernel off the resume path and away from the audio/WiFi/GPU drivers that have twice panicked it (see [Part 8](#part-8--a-panic-during-hibernation-and-no-vmcore)). Packaged conffile, edited in place; timestamped `.bak-` alongside. |
 | `~/.local/bin/suspend-report` | Health report on the last suspend cycle |
 | `~/.local/bin/ttm-fix-check` | Classifies the running kernel and the apt candidate as clean / buggy / fixed / misapplied for the drm/ttm bulk_move bug, from the Ubuntu changelog and the shipped `ttm_bo.c`; notifies on change ([Part 9](#part-9--a-lockup-an-hour-after-resume-the-drmttm-bulk_move-bug)) |
-| `~/.config/systemd/user/ttm-fix-check.{service,timer}` | Runs it daily (`Persistent=true`) |
-| `/usr/lib/systemd/system-sleep/zz-hibernate-resume-warn` | `post`-phase sleep hook: if this boot has written a hibernation image since the last wake, schedules a 3 s system timer that launches the warning in every graphical user's session — two stages, because the hook runs while `user.slice` is still frozen ([Part 9](#second-occurrence-2026-09-19--and-the-warning-that-never-fired)). State in `/run/hibernate-resume-warn.count`; logs as `hibernate-resume-warn`. |
-| `/usr/local/bin/hibernate-resume-warn` | The warning itself: critical notification + zenity dialog. Since 2026-11-12 it says not to reboot, so the 7.0.0-41+ fix gets tested: **Reboot anyway / Keep testing**, with Keep testing as the default (it was **Reboot now / Later**). `--quiet` prints this boot's image count; no args warns only if it is > 0. |
+| `~/.config/systemd/user/ttm-fix-check.{service,timer}` | Runs it daily (`Persistent=true`). Each run writes `<uname -r> <status>` to `~/.local/state/ttm-fix-check/running` for the sleep hook |
+| `/usr/lib/systemd/system-sleep/zz-hibernate-resume-warn` | `post`-phase sleep hook: if this boot has written a hibernation image since the last wake, and `ttm-fix-check` reports the running kernel as `buggy` or `misapplied`, schedules a 3 s system timer that launches the warning in every graphical user's session — two stages, because the hook runs while `user.slice` is still frozen ([Part 9](#second-occurrence-2026-09-19--and-the-warning-that-never-fired)). State in `/run/hibernate-resume-warn.count`; logs as `hibernate-resume-warn`. |
+| `/usr/local/bin/hibernate-resume-warn` | The warning itself: critical notification + zenity dialog, **Reboot now / Later**. From 2026-11-12 to 2026-12-05 it said **Reboot anyway / Keep testing** while the 7.0.0-41+ fix was tested; since then the hook only calls it on a kernel `ttm-fix-check` reports as buggy. `--quiet` prints this boot's image count; no args warns only if it is > 0. |
 | `/etc/default/grub` | `resume=UUID=<your-swap-uuid>` appended — **no `resume_offset`** — plus `crash_kexec_post_notifiers=1` so a panic reaches `pstore` before the kexec jump ([Part 8](#part-8--a-panic-during-hibernation-and-no-vmcore)); timestamped `.bak` alongside |
 | `/etc/fstab` | swap entry now `UUID=<your-swap-uuid>`; the old `/swap.img` line commented out, timestamped `.bak` alongside |
 
@@ -1898,12 +1908,12 @@ crash_kexec_post_notifiers = Y  (efi_pstore records the panic BEFORE the kexec
                            jump). VERIFIED 2026-08-25: pstore record at kernel
                            uptime 7497 s = the real kernel, not the capture one.
 WiFi                     = Intel AX210 (iwlwifi), ~4 s to activated after resume
-kernel 7.0.0-43          = has the drm/ttm bulk_move fix (Part 9), shipped in
+kernel 7.0.0-44          = has the drm/ttm bulk_move fix (Part 9), shipped in
                            7.0.0-41. ttm-fix-check reports "fixed / fixed".
-                           No recurrence in 4 hibernation resumes as of
-                           2026-11-12; under observation. The reboot-after-
-                           resume rule is suspended; the dialog now says
-                           "Keep testing". 7.0.0-28 … -38 were "buggy".
+                           CLOSED 2026-12-05: 18 clean hibernation resumes
+                           on -42 … -44. The resume dialog now appears only
+                           if ttm-fix-check says "buggy" or "misapplied".
+                           7.0.0-28 … -38 were "buggy".
 sleep hooks              = in /usr/lib/systemd/system-sleep/ since 2026-10-03.
                            systemd 259 never ran them from /etc/ (Part 9,
                            third occurrence). Seen running on real sleeps
@@ -2017,7 +2027,7 @@ sudo cat /var/lib/systemd/pstore/<epoch-prefix>*/*/dmesg.txt \
 # says "buggy" -> reboot before anything that matters; see Part 9)
 journalctl -b -k | grep -c 'Hibernation image restored successfully'
 hibernate-resume-warn --quiet          # same question, counting images WRITTEN this boot
-sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post hibernate   # simulate a wake; dialog iff count rose
+sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post hibernate   # simulate a wake; dialog iff count rose AND kernel is buggy
 sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post test        # dialog unconditionally, ~3 s later
 journalctl -b -t hibernate-resume-warn                                   # did it fire, and did the dialog start?
 

@@ -89,14 +89,13 @@ systemctl --user enable --now ttm-fix-check.timer
 ttm-fix-check
 
 # 10. persistent dialog after any wake that follows a hibernation image being
-#     written (Part 9). It was a "reboot me" dialog; since the fix shipped it
-#     says to keep the session running so the fix gets tested.
-#     Counts image creations in this boot; the
+#     written (Part 9), only if ttm-fix-check (step 9) reports the running
+#     kernel as buggy or misapplied. Counts image creations in this boot; the
 #     root-side hook hands the UI to your systemd --user manager.
 sudo install -m 0755 "$D/hibernate-resume-warn"    /usr/local/bin/hibernate-resume-warn
 sudo install -m 0755 "$D/zz-hibernate-resume-warn" /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn
 hibernate-resume-warn --quiet          # prints this boot's count; 0 = fresh boot
-sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post hibernate   # simulate a wake
+sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post hibernate   # simulate a wake; on a fixed kernel it just logs "no dialog"
 ```
 
 ## The ones that bite

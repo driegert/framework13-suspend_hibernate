@@ -2,10 +2,13 @@
 # /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn
 # After every wake, if this boot has written a hibernation image since the
 # last wake, put the hibernate-resume-warn dialog in every graphical session
-# (see Part 9 of the write-up). The dialog said "reboot" on kernels with the
-# drm/ttm bug; on 7.0.0-41+ it says to keep going, to test the fix.
+# (see Part 9 of the write-up), but only when ttm-fix-check reports the
+# running kernel as buggy or misapplied. Ubuntu fixed the drm/ttm bug in
+# 7.0.0-41 (closed 2026-12-05), so on a fixed kernel this logs and stays quiet.
+# The verdict comes from ttm-fix-check's state file (see kernel_verdict below);
+# no verdict for the running kernel means no dialog.
 # $1 = pre|post   $2 = suspend|hibernate|hybrid-sleep|suspend-then-hibernate|...
-#   also:  post test   skip the counting, fire unconditionally (for testing)
+#   also:  post test   skip the counting and the verdict, fire unconditionally (for testing)
 #          dispatch    stage two (below); runs from a transient system unit
 #
 # Counts "hibernation entry" lines, not restores: the GPU buffers are swapped
@@ -41,6 +44,24 @@ T=""; command -v timeout >/dev/null 2>&1 && T="timeout -k 1 5"
 SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
 
 log() { logger -t hibernate-resume-warn -- "$*" 2>/dev/null || :; }
+
+# ttm-fix-check runs as the user and writes "<uname -r> <status>" to
+# ~/.local/state/ttm-fix-check/running. Prints buggy or misapplied if any
+# user's file says so for the running kernel, else that status (fixed, clean,
+# unknown...), else "none". Only fixed words are matched; nothing is executed.
+kernel_verdict() {
+    k=$(uname -r); v=none
+    for f in /home/*/.local/state/ttm-fix-check/running; do
+        [ -r "$f" ] || continue
+        read -r fk st < "$f" || continue
+        [ "$fk" = "$k" ] || continue
+        case "$st" in
+            buggy|misapplied) echo "$st"; return ;;
+            fixed|"fixed(changelog-only)"|clean|unknown) v=$st ;;
+        esac
+    done
+    echo "$v"
+}
 
 # Stage two. Wait for the thaw (a slow sibling hook, or a suspend-then-
 # hibernate that failed after writing the image and went back to sleep, can
@@ -115,7 +136,14 @@ else
     fi
     echo "$n" > "$STATE"
     [ "$n" -gt "$prev" ] || exit 0
-    log "hibernation images written this boot: $prev -> $n; scheduling the reboot dialog"
+    v=$(kernel_verdict)
+    case "$v" in
+        buggy|misapplied)
+            log "hibernation images written this boot: $prev -> $n; ttm-fix-check says $(uname -r) is $v; scheduling the reboot dialog" ;;
+        *)
+            log "hibernation images written this boot: $prev -> $n; ttm-fix-check says $(uname -r) is $v; no dialog"
+            exit 0 ;;
+    esac
 fi
 
 # Hand off to the system manager. AccuracySec: systemd-run does not set it,

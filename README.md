@@ -345,12 +345,14 @@ journalctl -b -k | grep -E 'Hibernation image restored|list_(del|add) corruption
 **`zz-hibernate-resume-warn` + `hibernate-resume-warn`** turn the first of
 those into something you can't miss: a sleep hook that, after any wake
 following a hibernation image being written this boot, puts a critical
-notification and a dialog on every graphical session. As shipped here the
-dialog is worded for a fixed kernel: it says not to reboot, so the fix gets
-tested, with **Reboot anyway / Keep testing** buttons. On an affected kernel,
-use the **Reboot now / Later** wording from before commit `bc56f1c`.
-The dialog stays until answered. It fires once per hibernation, never on a
-plain suspend, and never on a fresh boot.
+notification and a **Reboot now / Later** dialog on every graphical session,
+but only when `ttm-fix-check` reports the running kernel as `buggy` or
+`misapplied`. The hook reads that verdict from
+`~/.local/state/ttm-fix-check/running` (`<uname -r> <status>`, rewritten on
+every check). On a `fixed` or `clean` kernel, or with no verdict for the
+running kernel, it logs and stays quiet. The dialog stays until answered. It
+fires at most once per hibernation, never on a plain suspend, and never on a
+fresh boot.
 
 It is two stages on purpose. `systemd-sleep` keeps `user.slice` frozen until
 the `post` hooks have *returned*, so a hook cannot reach any user session
@@ -359,7 +361,7 @@ counts and schedules a 3-second system timer; the timer's service waits for
 the thaw, then starts the dialog once per user with a graphical session,
 retrying briefly if none takes it. Both stages log under `hibernate-resume-warn`:
 ```sh
-journalctl -b -t hibernate-resume-warn      # "scheduling the reboot dialog" then "dialog started for <user>"
+journalctl -b -t hibernate-resume-warn      # "... is fixed; no dialog", or "... is buggy; scheduling the reboot dialog" then "dialog launched for <user>"
 ```
 
 ### Part 4 — `suspend-report`
@@ -693,7 +695,7 @@ ttm-fix-check          # "buggy" = reboot after every hibernation resume; "fixed
 
 sudo install -m 0755 "$D/hibernate-resume-warn"    /usr/local/bin/
 sudo install -m 0755 "$D/zz-hibernate-resume-warn" /usr/lib/systemd/system-sleep/
-sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post test        # dialog appears ~3 s later; click Keep testing
+sudo /usr/lib/systemd/system-sleep/zz-hibernate-resume-warn post test        # dialog appears ~3 s later (test skips the verdict); click Later
 journalctl -b -t hibernate-resume-warn                                   # both stages should have logged
 ```
 

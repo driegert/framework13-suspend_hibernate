@@ -77,6 +77,17 @@ CANDIDATE=$(apt-cache policy "$PKG" | awk '/Candidate:/{print $2}')
 RUN_ST=$(status_of "$RUNNING")
 CAND_ST=$(status_of "$CANDIDATE")
 
+# The sleep hook zz-hibernate-resume-warn reads this file to decide whether a
+# hibernation resume gets the reboot dialog: one line, "<uname -r> <status>",
+# rewritten on every run. The dialog appears only for buggy or misapplied.
+# An "unknown" (changelog fetch failed) never overwrites a real verdict for
+# the same kernel.
+VERDICT=$STATE_DIR/running
+KREL=$(uname -r)
+if [ "$RUN_ST" != unknown ] || ! grep -q "^$KREL " "$VERDICT" 2>/dev/null; then
+    printf '%s %s\n' "$KREL" "$RUN_ST" > "$VERDICT.tmp" && mv "$VERDICT.tmp" "$VERDICT"
+fi
+
 if [ $QUIET -eq 0 ]; then
     printf 'running   %-14s %s\n' "$RUNNING"   "$RUN_ST"
     printf 'candidate %-14s %s\n' "$CANDIDATE" "$CAND_ST"
